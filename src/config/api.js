@@ -6,7 +6,15 @@ const normalizeBaseUrl = (value) => {
 }
 
 export const API_CONFIG = {
-    BASE_URL: normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL),
+    BASE_URL: (() => {
+        const fromEnv = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL)
+        if (fromEnv) return fromEnv
+
+        // Sensible defaults:
+        // - dev: assume local backend on :3000
+        // - prod: assume backend is served behind same-origin /api (via reverse proxy/rewrites)
+        return import.meta.env.DEV ? "http://localhost:3000/api" : "/api"
+    })(),
     ENDPOINTS: {
         AUTH: {
             LOGIN: "/auth/login",
