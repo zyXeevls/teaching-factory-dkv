@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { postService } from "@/services/postService"
+import Seo from "@/components/Seo"
+
+const toExcerpt = (text, maxLen = 160) => {
+    const v = String(text || "").replace(/\s+/g, " ").trim()
+    if (!v) return ""
+    if (v.length <= maxLen) return v
+    return `${v.slice(0, maxLen - 1)}…`
+}
 
 const fmtDate = (value) => {
     if (!value) return "-"
@@ -16,6 +24,11 @@ const fmtDate = (value) => {
 }
 
 export default function BlogDetailPage() {
+    const seoTitle = post?.title ? post.title : "Detail Blog"
+    const seoDescription = post?.content
+        ? toExcerpt(post.content)
+        : "Detail berita dan dokumentasi kegiatan TEFA DKV."
+
     const { slug } = useParams()
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState("")
@@ -53,6 +66,7 @@ export default function BlogDetailPage() {
     if (loading) {
         return (
             <div className="max-w-4xl mx-auto px-6 py-10">
+                <Seo title={seoTitle} description={seoDescription} />
                 <div className="skeleton h-8 w-3/4" />
                 <div className="mt-3 skeleton h-4 w-1/2" />
                 <div className="mt-6 skeleton h-56 w-full" />
@@ -68,6 +82,7 @@ export default function BlogDetailPage() {
     if (error) {
         return (
             <div className="max-w-4xl mx-auto px-6 py-10">
+                <Seo title="Gagal memuat blog" description="Terjadi kesalahan saat memuat detail blog." noIndex />
                 <div className="alert alert-error">
                     <span>{error}</span>
                 </div>
@@ -83,6 +98,7 @@ export default function BlogDetailPage() {
     if (!post) {
         return (
             <div className="max-w-4xl mx-auto px-6 py-10">
+                <Seo title="Berita tidak ditemukan" description="Halaman berita tidak ditemukan." noIndex />
                 <div className="alert alert-warning">
                     <span>Berita tidak ditemukan.</span>
                 </div>
@@ -97,6 +113,11 @@ export default function BlogDetailPage() {
 
     return (
         <div className="max-w-4xl mx-auto px-6 py-30">
+            <Seo
+                title={seoTitle}
+                description={seoDescription}
+                image={post?.thumbnail || undefined}
+            />
             <div className="breadcrumbs text-sm">
                 <ul>
                     <li>

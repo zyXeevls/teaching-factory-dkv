@@ -1,4 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom"
+import Seo from "@/components/Seo"
 
 export default function NotFoundPage() {
     const navigate = useNavigate()
@@ -6,6 +7,7 @@ export default function NotFoundPage() {
 
     return (
         <div className="min-h-[70vh] pt-20">
+            <Seo title="404 - Halaman tidak ditemukan" description="Halaman tidak ditemukan." noIndex />
             <div className="hero py-12">
                 <div className="hero-content text-center">
                     <div className="max-w-xl">

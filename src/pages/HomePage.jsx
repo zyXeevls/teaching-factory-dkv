@@ -1,4 +1,5 @@
 import HeroSection from "@/components/homepage/HeroSection"
+import Seo from "@/components/Seo"
 import { motion, useReducedMotion } from "framer-motion"
 import { Link } from "react-router-dom"
 import dkvHomeImg from "@/assets/img/dkv-home.png"
@@ -124,6 +125,17 @@ export default function HomePage() {
 
     return (
         <div className="min-h-screen bg-base-100">
+            <Seo
+                title="TEFA DKV Skensa"
+                description="Teaching Factory Desain Komunikasi Visual (TEFA DKV) SMKN 1 Rangkasbitung — belajar berbasis project, sistem blok, dan menghasilkan portofolio siswa."
+                jsonLd={{
+                    "@context": "https://schema.org",
+                    "@type": "EducationalOrganization",
+                    name: "TEFA DKV Skensa",
+                    url: "https://tefadkvskensa.my.id/",
+                    sameAs: ["https://www.instagram.com/tefadkvskensa/"],
+                }}
+            />
             <HeroSection />
 
             {/* About */}

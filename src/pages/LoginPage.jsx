@@ -3,6 +3,7 @@ import { useNavigate, Link } from "react-router-dom"
 import { Lock, ScanFace, AlertCircle, Loader, Eye, EyeClosed } from "lucide-react"
 import { useAuth } from "@/context/AuthContext"
 import { User } from "lucide-react"
+import Seo from "@/components/Seo"
 
 export default function LoginPage() {
     const [username, setUsername] = useState("");
@@ -184,6 +185,7 @@ export default function LoginPage() {
 
     return (
         <div className="min-h-screen bg-linear-to-br from-blue-50 to-indigo-100 flex items-center justify-center px-4 pt-18">
+            <Seo title="Login" description="Masuk ke portal TEFA DKV Skensa." noIndex />
             {/* Card */}
             <div className="card bg-white shadow-2xl">
                 <div className="card-body p-8">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { feedbackService } from "@/services/feedbackService"
+import Seo from "@/components/Seo"
 
 const fmtDate = (value) => {
     if (!value) return "-"
@@ -240,6 +241,10 @@ export default function FeedbackPage() {
 
     return (
         <div className="max-w-7xl mx-auto px-6 py-30">
+            <Seo
+                title="Feedback Pelanggan"
+                description="Kirim masukan untuk layanan TEFA DKV dan lihat feedback pelanggan lainnya."
+            />
             <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
                 <div>
                     <h1 className="text-3xl md:text-4xl font-bold text-base-content">Feedback Pelanggan</h1>

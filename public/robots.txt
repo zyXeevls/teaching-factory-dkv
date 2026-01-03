@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+
+Disallow: /admin/
+Disallow: /siswa/
+Disallow: /login
+
+Sitemap: https://tefadkvskensa.my.id/sitemap.xml

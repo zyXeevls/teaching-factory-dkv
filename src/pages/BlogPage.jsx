@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { postService } from "@/services/postService"
+import Seo from "@/components/Seo"
 
 const fmtDate = (value) => {
     if (!value) return "-"
@@ -75,6 +76,11 @@ export default function BlogPage() {
 
     return (
         <div className="max-w-7xl mx-auto px-6 py-30">
+            <Seo
+                title="Blog & Berita"
+                description="Informasi kegiatan TEFA DKV, proses pembelajaran, serta karya siswa SMKN 1 Rangkasbitung."
+                includeSearch
+            />
             <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
                 <div>
                     <h1 className="text-3xl md:text-4xl font-bold text-base-content">Blog & Berita</h1>
