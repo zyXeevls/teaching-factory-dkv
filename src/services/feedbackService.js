@@ -7,7 +7,7 @@ export const feedbackService = {
         return Array.isArray(res?.data?.data) ? res.data.data : []
     },
 
-    async submit(payload, { photo } = {}) {
+    async submit(payload, { photo, captchaToken } = {}) {
         if (photo) {
             const fd = new FormData()
 
@@ -16,13 +16,20 @@ export const feedbackService = {
                 fd.append(key, String(value))
             })
 
+            if (captchaToken) {
+                fd.append("captchaToken", String(captchaToken))
+            }
+
             fd.append("photo", photo)
 
             const res = await axios.post(`${API_CONFIG.BASE_URL}/feedback`, fd)
             return res?.data?.data || null
         }
 
-        const res = await axios.post(`${API_CONFIG.BASE_URL}/feedback`, payload)
+        const res = await axios.post(`${API_CONFIG.BASE_URL}/feedback`, {
+            ...(payload || {}),
+            ...(captchaToken ? { captchaToken: String(captchaToken) } : {}),
+        })
         return res?.data?.data || null
     },
 }

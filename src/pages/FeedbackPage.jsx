@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { feedbackService } from "@/services/feedbackService"
 import Seo from "@/components/Seo"
+import { AlertCircle } from "lucide-react"
 
 const fmtDate = (value) => {
     if (!value) return "-"
@@ -39,6 +40,8 @@ const clampRating = (value) => {
     return Math.max(1, Math.min(5, n))
 }
 
+
+
 export default function FeedbackPage() {
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState("")
@@ -46,8 +49,11 @@ export default function FeedbackPage() {
     const [items, setItems] = useState([])
 
     const [modalOpen, setModalOpen] = useState(false)
-
     const [submitting, setSubmitting] = useState(false)
+
+    const [captchaToken, setCaptchaToken] = useState("")
+    const [captchaWidgetId, setCaptchaWidgetId] = useState(null)
+    const [fieldErrors, setFieldErrors] = useState({})
 
     const photoInputRef = useRef(null)
     const [selectedPhoto, setSelectedPhoto] = useState(null)
@@ -55,6 +61,8 @@ export default function FeedbackPage() {
     const [photoError, setPhotoError] = useState("")
 
     const today = useMemo(() => toDateInputValue(new Date()), [])
+    const turnstileRef = useRef(null)
+    const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY
 
     const [form, setForm] = useState({
         nomorOrder: "",
@@ -71,6 +79,81 @@ export default function FeedbackPage() {
         image: "",
         saran: "",
     })
+
+    // Init Cloudflare Turnstile (CAPTCHA)
+    // Render when modal opens (element must exist in DOM).
+    useEffect(() => {
+        if (!turnstileSiteKey) return
+        if (!modalOpen) return
+        if (!turnstileRef.current) return
+
+        const ensureScript = () => {
+            const existing = document.querySelector('script[data-turnstile="1"]')
+            if (existing) return
+
+            const s = document.createElement('script')
+            s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+            s.async = true
+            s.defer = true
+            s.setAttribute('data-turnstile', '1')
+            document.head.appendChild(s)
+        }
+
+        ensureScript()
+
+        const tryRender = () => {
+            const api = globalThis?.turnstile
+            if (!api || typeof api.render !== 'function') return false
+            if (!turnstileRef.current) return false
+
+            // If already rendered, just reset for a fresh token.
+            if (captchaWidgetId !== null && typeof api.reset === 'function') {
+                try {
+                    api.reset(captchaWidgetId)
+                } catch {
+                    // ignore
+                }
+                return true
+            }
+
+            // Fresh render
+            turnstileRef.current.innerHTML = ""
+            const widgetId = api.render(turnstileRef.current, {
+                sitekey: turnstileSiteKey,
+                appearance: 'always',
+                theme: 'light',
+                size: 'normal',
+                callback: (token) => {
+                    setCaptchaToken(String(token || ''))
+                    setFieldErrors((prev) => ({ ...prev, captcha: "" }))
+                },
+                'expired-callback': () => {
+                    setCaptchaToken('')
+                },
+                'error-callback': () => {
+                    setCaptchaToken('')
+                },
+            })
+
+            setCaptchaWidgetId(widgetId)
+            return true
+        }
+
+        let cancelled = false
+        let attempts = 0
+        const timer = globalThis.setInterval(() => {
+            if (cancelled) return
+            attempts += 1
+            if (tryRender() || attempts >= 50) {
+                globalThis.clearInterval(timer)
+            }
+        }, 100)
+
+        return () => {
+            cancelled = true
+            globalThis.clearInterval(timer)
+        }
+    }, [turnstileSiteKey, modalOpen, captchaWidgetId])
 
     useEffect(() => {
         if (!selectedPhoto) {
@@ -145,10 +228,12 @@ export default function FeedbackPage() {
         setError("")
         setSuccess("")
         setPhotoError("")
+        setFieldErrors({})
     }
 
     const openModal = () => {
         resetMessages()
+        setCaptchaToken("")
         setModalOpen(true)
     }
 
@@ -186,6 +271,12 @@ export default function FeedbackPage() {
         e?.preventDefault?.()
         resetMessages()
 
+        // Only require captcha when it's configured
+        if (turnstileSiteKey && !captchaToken) {
+            setFieldErrors({ captcha: "Captcha wajib diselesaikan" })
+            return
+        }
+
         try {
             setSubmitting(true)
 
@@ -205,7 +296,10 @@ export default function FeedbackPage() {
                 saran: String(form.saran || "").trim() || undefined,
             }
 
-            await feedbackService.submit(payload, { photo: selectedPhoto || undefined })
+            await feedbackService.submit(payload, {
+                photo: selectedPhoto || undefined,
+                captchaToken: turnstileSiteKey ? captchaToken : undefined,
+            })
 
             setSuccess("Terima kasih! Feedback berhasil dikirim.")
             setForm((prev) => ({
@@ -222,11 +316,31 @@ export default function FeedbackPage() {
             setSelectedPhoto(null)
             if (photoInputRef.current) photoInputRef.current.value = ""
 
+            // Reset captcha after successful submit
+            setCaptchaToken("")
+            try {
+                if (captchaWidgetId !== null && globalThis?.turnstile?.reset) {
+                    globalThis.turnstile.reset(captchaWidgetId)
+                }
+            } catch {
+                // ignore
+            }
+
             setModalOpen(false)
 
             await fetchList()
         } catch (e2) {
             console.error("Error submitting feedback:", e2)
+
+            // Reset captcha on failure (token is one-time)
+            setCaptchaToken("")
+            try {
+                if (captchaWidgetId !== null && globalThis?.turnstile?.reset) {
+                    globalThis.turnstile.reset(captchaWidgetId)
+                }
+            } catch {
+                // ignore
+            }
 
             const msg =
                 e2?.response?.data?.errors?.[0]?.message ||
@@ -604,6 +718,21 @@ export default function FeedbackPage() {
                                 rows={4}
                             />
                         </div>
+
+                        {/* CAPTCHA Cloudflare Turnstile */}
+                        {turnstileSiteKey ? (
+                            <div className="form-control">
+                                <div ref={turnstileRef} />
+                                {fieldErrors.captcha && (
+                                    <div
+                                        className="alert alert-error mt-2 py-2 px-3"
+                                    >
+                                        <AlertCircle className="w-4 h-4" />
+                                        <span className="text-sm">{fieldErrors.captcha}</span>
+                                    </div>
+                                )}
+                            </div>
+                        ) : null}
 
                         <div className="modal-action">
                             <button type="button" className="btn" onClick={closeModal} disabled={submitting}>
