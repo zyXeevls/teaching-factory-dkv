@@ -24,15 +24,18 @@ const fmtDate = (value) => {
 }
 
 export default function BlogDetailPage() {
-    const seoTitle = post?.title ? post.title : "Detail Blog"
-    const seoDescription = post?.content
-        ? toExcerpt(post.content)
-        : "Detail berita dan dokumentasi kegiatan TEFA DKV."
-
     const { slug } = useParams()
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState("")
     const [post, setPost] = useState(null)
+
+    const seoTitle = post?.title ? post.title : "Detail Blog"
+    const seoDescription = (() => {
+        if (post?.metaDesc) return String(post.metaDesc)
+        if (post?.excerpt) return String(post.excerpt)
+        if (post?.content) return toExcerpt(post.content)
+        return "Detail berita dan dokumentasi kegiatan TEFA DKV."
+    })()
 
     useEffect(() => {
         const cached = postService.detailCached(slug)
@@ -117,6 +120,19 @@ export default function BlogDetailPage() {
                 title={seoTitle}
                 description={seoDescription}
                 image={post?.thumbnail || undefined}
+                type="article"
+                jsonLd={{
+                    "@context": "https://schema.org",
+                    "@type": "Article",
+                    headline: post?.title || "",
+                    description: seoDescription,
+                    datePublished: post?.createdAt || undefined,
+                    dateModified: post?.updatedAt || post?.createdAt || undefined,
+                    image: post?.thumbnail ? [post.thumbnail] : undefined,
+                    author: post?.author?.namaLengkap
+                        ? [{ "@type": "Person", name: post.author.namaLengkap }]
+                        : undefined,
+                }}
             />
             <div className="breadcrumbs text-sm">
                 <ul>

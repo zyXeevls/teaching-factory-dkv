@@ -12,6 +12,12 @@ const SITE = {
     defaultImagePath: "/logo-dkv.svg",
 }
 
+const normalizeBaseUrl = (value) => {
+    const v = String(value || "").trim()
+    if (!v) return ""
+    return v.endsWith("/") ? v.slice(0, -1) : v
+}
+
 const toAbsoluteUrl = (pathOrUrl) => {
     const v = String(pathOrUrl || "").trim()
     if (!v) return ""
@@ -24,11 +30,21 @@ export default function Seo({
     title,
     description,
     image,
+    type = "website",
     noIndex = false,
     includeSearch = false,
     jsonLd,
 }) {
     const location = useLocation()
+
+    const resolvedBaseUrl = (() => {
+        try {
+            const fromEnv = normalizeBaseUrl(import.meta?.env?.VITE_SITE_URL)
+            return fromEnv || SITE.baseUrl
+        } catch {
+            return SITE.baseUrl
+        }
+    })()
 
     const resolvedTitle = (() => {
         const t = String(title || "").trim()
@@ -41,7 +57,7 @@ export default function Seo({
     const canonical = (() => {
         const path = location?.pathname || "/"
         const search = includeSearch ? location?.search || "" : ""
-        return `${SITE.baseUrl}${path}${search}`
+        return `${resolvedBaseUrl}${path}${search}`
     })()
 
     const resolvedImage = toAbsoluteUrl(image || SITE.defaultImagePath)
@@ -55,13 +71,13 @@ export default function Seo({
             <meta name="robots" content={noIndex ? "noindex,nofollow" : "index,follow"} />
 
             <meta property="og:site_name" content={SITE.name} />
-            <meta property="og:type" content="website" />
+            <meta property="og:type" content={type || "website"} />
             <meta property="og:title" content={resolvedTitle} />
             <meta property="og:description" content={resolvedDescription} />
             <meta property="og:url" content={canonical} />
             {resolvedImage ? <meta property="og:image" content={resolvedImage} /> : null}
 
-            <meta name="twitter:card" content="summary" />
+            <meta name="twitter:card" content={resolvedImage ? "summary_large_image" : "summary"} />
             <meta name="twitter:title" content={resolvedTitle} />
             <meta name="twitter:description" content={resolvedDescription} />
             {resolvedImage ? <meta name="twitter:image" content={resolvedImage} /> : null}
@@ -77,6 +93,7 @@ Seo.propTypes = {
     title: PropTypes.string,
     description: PropTypes.string,
     image: PropTypes.string,
+    type: PropTypes.oneOf(["website", "article"]),
     noIndex: PropTypes.bool,
     includeSearch: PropTypes.bool,
     jsonLd: PropTypes.object,
