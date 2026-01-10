@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { motion } from "framer-motion"
 import { Plus, Pencil, Trash2, AlertCircle } from "lucide-react"
 import { Bar } from "react-chartjs-2"
@@ -6,10 +6,11 @@ import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip, Lege
 import StudentBottomNav from "@/components/siswa/SiswaBottomNav"
 import { logbookSiswaService } from "@/services/logbookSiswaService"
 import { useAuth } from "@/context/AuthContext"
+import ABSEN_CONFIG from "@/config/absen"
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend)
 
-// eslint in this repo sometimes doesn't detect JSX member usage
+//linter bacot
 void motion
 
 const isoToInputDate = (iso) => {
@@ -31,6 +32,24 @@ const formatTanggal = (iso) => {
     const d = new Date(iso)
     if (Number.isNaN(d.getTime())) return "-"
     return d.toLocaleDateString("id-ID", { day: "2-digit", month: "2-digit", year: "numeric" })
+}
+
+const haversineDistanceMeters = (lat1, lon1, lat2, lon2) => {
+    const toRad = (deg) => (deg * Math.PI) / 180
+    const R = 6371000
+    const dLat = toRad(lat2 - lat1)
+    const dLon = toRad(lon2 - lon1)
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    return R * c
+}
+
+const formatMeters = (m) => {
+    if (typeof m !== "number" || Number.isNaN(m)) return "-"
+    if (m < 1000) return `${Math.round(m)} m`
+    return `${(m / 1000).toFixed(2)} km`
 }
 
 export default function StudentLogbookPage() {
@@ -101,6 +120,264 @@ export default function StudentLogbookPage() {
         kendala: "",
         tindakLanjut: "",
     })
+
+    // bukti absen lokasi + selfi foto depan
+    const [geoLoading, setGeoLoading] = useState(false)
+    const [geoError, setGeoError] = useState("")
+    const [geo, setGeo] = useState(null) // lat, lon, accuracy, distanceM
+
+    const videoRef = useRef(null)
+    const streamRef = useRef(null)
+
+    const [cameraOpen, setCameraOpen] = useState(false)
+    const [cameraError, setCameraError] = useState("")
+    const [selfieBlob, setSelfieBlob] = useState(null)
+    const [selfiePreviewUrl, setSelfiePreviewUrl] = useState("")
+    const [videoReady, setVideoReady] = useState(false)
+
+    const waitForVideoReady = (video, timeoutMs = 2500) => {
+        return new Promise((resolve) => {
+            if (!video) return resolve(false)
+            if (video.videoWidth && video.videoHeight) return resolve(true)
+
+            let done = false
+
+            const finish = (ok) => {
+                if (done) return
+                done = true
+                cleanup()
+                resolve(ok)
+            }
+
+            const onReady = () => {
+                finish(Boolean(video.videoWidth && video.videoHeight))
+            }
+
+            const cleanup = () => {
+                try {
+                    video.removeEventListener("loadedmetadata", onReady)
+                    video.removeEventListener("canplay", onReady)
+                } catch {
+                    // ignore
+                }
+                clearTimeout(t)
+            }
+
+            const t = setTimeout(() => finish(false), timeoutMs)
+
+            video.addEventListener("loadedmetadata", onReady)
+            video.addEventListener("canplay", onReady)
+
+            try {
+                video.play?.().catch?.(() => { })
+            } catch {
+                // ignore
+            }
+        })
+    }
+
+    const stopCamera = () => {
+        const stream = streamRef.current
+        if (stream?.getTracks) {
+            stream.getTracks().forEach((t) => {
+                try {
+                    t.stop()
+                } catch {
+                    // ignore
+                }
+            })
+        }
+        if (videoRef.current) {
+            try {
+                videoRef.current.srcObject = null
+            } catch {
+                // ignore
+            }
+        }
+        streamRef.current = null
+        setCameraOpen(false)
+        setVideoReady(false)
+    }
+
+    const resetProof = () => {
+        setGeo(null)
+        setGeoError("")
+        setGeoLoading(false)
+        setCameraError("")
+        setSelfieBlob(null)
+        if (selfiePreviewUrl) {
+            try {
+                URL.revokeObjectURL(selfiePreviewUrl)
+            } catch {
+                // ignore
+            }
+        }
+        setSelfiePreviewUrl("")
+        stopCamera()
+    }
+
+    const closeForm = () => {
+        setFormOpen(false)
+        resetProof()
+    }
+
+    const requestLocation = async () => {
+        if (editing) return
+        setGeoError("")
+
+        if (ABSEN_CONFIG.SCHOOL_LAT === null || ABSEN_CONFIG.SCHOOL_LON === null) {
+            setGeoError("Koordinat sekolah belum dikonfigurasi (VITE_SCHOOL_LAT/VITE_SCHOOL_LON)")
+            return
+        }
+
+        if (!("geolocation" in navigator)) {
+            setGeoError("Browser tidak mendukung GPS (geolocation)")
+            return
+        }
+
+        setGeoLoading(true)
+        try {
+            const pos = await new Promise((resolve, reject) => {
+                navigator.geolocation.getCurrentPosition(resolve, reject, {
+                    enableHighAccuracy: true,
+                    timeout: 15000,
+                    maximumAge: 0,
+                })
+            })
+
+            const lat = pos?.coords?.latitude
+            const lon = pos?.coords?.longitude
+            const accuracy = pos?.coords?.accuracy
+
+            if (typeof lat !== "number" || typeof lon !== "number") {
+                setGeoError("Gagal membaca lokasi GPS")
+                return
+            }
+
+            const distanceM = haversineDistanceMeters(lat, lon, ABSEN_CONFIG.SCHOOL_LAT, ABSEN_CONFIG.SCHOOL_LON)
+            setGeo({ lat, lon, accuracy: typeof accuracy === "number" ? accuracy : null, distanceM })
+
+            if (distanceM > ABSEN_CONFIG.RADIUS_M) {
+                setGeoError(`Di luar radius absen. Jarak ~${formatMeters(distanceM)} (maks ${ABSEN_CONFIG.RADIUS_M} m)`)
+            }
+        } catch (err) {
+            const code = err?.code
+            if (code === 1) setGeoError("Izin lokasi ditolak. Aktifkan permission lokasi untuk absen.")
+            else if (code === 2) setGeoError("Lokasi tidak tersedia. Pastikan GPS aktif.")
+            else if (code === 3) setGeoError("Timeout mengambil lokasi. Coba lagi.")
+            else setGeoError("Gagal mengambil lokasi")
+        } finally {
+            setGeoLoading(false)
+        }
+    }
+
+    const startCamera = async () => {
+        if (editing) return
+        setCameraError("")
+        setVideoReady(false)
+
+        if (!navigator?.mediaDevices?.getUserMedia) {
+            setCameraError("Browser tidak mendukung akses kamera")
+            return
+        }
+
+        try {
+            if (streamRef.current) stopCamera()
+
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: "user" },
+                audio: false,
+            })
+            streamRef.current = stream
+            setCameraOpen(true)
+        } catch (err) {
+            setCameraError(err?.message || "Gagal mengakses kamera")
+        }
+    }
+
+    const captureSelfie = async () => {
+        const video = videoRef.current
+        if (!video) return
+
+        let w = video.videoWidth
+        let h = video.videoHeight
+        if (!w || !h) {
+            await waitForVideoReady(video)
+            w = video.videoWidth
+            h = video.videoHeight
+            if (!w || !h) {
+                setCameraError("Kamera belum siap. Tunggu sebentar lalu coba lagi.")
+                return
+            }
+        }
+
+        const canvas = document.createElement("canvas")
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext("2d")
+        if (!ctx) {
+            setCameraError("Gagal memproses gambar")
+            return
+        }
+        ctx.drawImage(video, 0, 0, w, h)
+
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85))
+        if (!blob) {
+            setCameraError("Gagal membuat foto")
+            return
+        }
+
+        setSelfieBlob(blob)
+        if (selfiePreviewUrl) {
+            try {
+                URL.revokeObjectURL(selfiePreviewUrl)
+            } catch {
+                // ignore
+            }
+        }
+        setSelfiePreviewUrl(URL.createObjectURL(blob))
+        stopCamera()
+    }
+
+    // buka kamera ketika form dibuka CREATE
+    useEffect(() => {
+        if (!cameraOpen) return
+        const video = videoRef.current
+        const stream = streamRef.current
+        if (!video || !stream) return
+
+        try {
+            if (video.srcObject !== stream) video.srcObject = stream
+        } catch {
+            // ignore
+        }
+
+        const markReadyAndPlay = () => {
+            setVideoReady(true)
+            try {
+                video.play?.().catch?.(() => { })
+            } catch {
+                // ignore
+            }
+        }
+
+        if (video.videoWidth && video.videoHeight) {
+            markReadyAndPlay()
+            return
+        }
+
+        video.addEventListener("loadedmetadata", markReadyAndPlay, { once: true })
+        video.addEventListener("canplay", markReadyAndPlay, { once: true })
+
+        return () => {
+            try {
+                video.removeEventListener("loadedmetadata", markReadyAndPlay)
+                video.removeEventListener("canplay", markReadyAndPlay)
+            } catch {
+                // ignore
+            }
+        }
+    }, [cameraOpen])
 
     const fetchMine = async ({ showLoading } = { showLoading: true }) => {
         try {
@@ -210,6 +487,7 @@ export default function StudentLogbookPage() {
     const openCreate = () => {
         setEditing(null)
         setFormError("")
+        resetProof()
         setForm({
             blok: "",
             pembimbing: "",
@@ -225,6 +503,7 @@ export default function StudentLogbookPage() {
     const openEdit = (lb) => {
         setEditing(lb)
         setFormError("")
+        resetProof()
         setForm({
             blok: lb?.blok || "",
             pembimbing: lb?.pembimbing || "",
@@ -274,10 +553,37 @@ export default function StudentLogbookPage() {
             if (editing?.id) {
                 await logbookSiswaService.update(editing.id, payload)
             } else {
-                await logbookSiswaService.create(payload)
+                // CREATE: wajib lokasi + selfie
+                if (!geo) {
+                    setFormError("Lokasi absen wajib diambil")
+                    return
+                }
+                if (typeof geo?.distanceM === "number" && geo.distanceM > ABSEN_CONFIG.RADIUS_M) {
+                    setFormError(`Di luar radius absen. Jarak ~${formatMeters(geo.distanceM)} (maks ${ABSEN_CONFIG.RADIUS_M} m)`)
+                    return
+                }
+                if (!selfieBlob) {
+                    setFormError("Selfie absen wajib diambil")
+                    return
+                }
+
+                const fd = new FormData()
+                fd.append("blok", payload.blok)
+                fd.append("pembimbing", payload.pembimbing)
+                fd.append("tanggal", payload.tanggal)
+                fd.append("aktivitas", payload.aktivitas)
+                fd.append("hasil", String(payload.hasil))
+                fd.append("kendala", payload.kendala ?? "")
+                fd.append("tindakLanjut", payload.tindakLanjut ?? "")
+                fd.append("absenLat", String(geo.lat))
+                fd.append("absenLon", String(geo.lon))
+                if (geo.accuracy !== null && geo.accuracy !== undefined) fd.append("absenAccuracy", String(geo.accuracy))
+                fd.append("selfie", selfieBlob, `selfie-${Date.now()}.jpg`)
+
+                await logbookSiswaService.create(fd)
             }
 
-            setFormOpen(false)
+            closeForm()
             await fetchMine()
         } catch (err) {
             setFormError(parseZodErrors(err))
@@ -285,6 +591,40 @@ export default function StudentLogbookPage() {
             setSaving(false)
         }
     }
+
+    // stop kamera jika form ditutup
+    useEffect(() => {
+        if (!formOpen) {
+            stopCamera()
+        }
+    }, [formOpen])
+
+    useEffect(() => {
+        return () => {
+            const stream = streamRef.current
+            if (stream?.getTracks) {
+                stream.getTracks().forEach((t) => {
+                    try {
+                        t.stop()
+                    } catch {
+                        // ignore
+                    }
+                })
+            }
+            streamRef.current = null
+        }
+    }, [])
+
+    useEffect(() => {
+        return () => {
+            if (!selfiePreviewUrl) return
+            try {
+                URL.revokeObjectURL(selfiePreviewUrl)
+            } catch {
+                // ignore
+            }
+        }
+    }, [selfiePreviewUrl])
 
     const confirmDelete = async () => {
         if (!deleteTarget?.id) return
@@ -459,7 +799,7 @@ export default function StudentLogbookPage() {
                 <div className="modal-box max-w-2xl bg-white">
                     <div className="flex items-start justify-between gap-3">
                         <h3 className="font-bold text-lg text-gray-900">{editing ? "Edit Logbook" : "Tambah Logbook"}</h3>
-                        <button type="button" className="btn btn-sm btn-circle" onClick={() => setFormOpen(false)}>
+                        <button type="button" className="btn btn-sm btn-circle" onClick={closeForm}>
                             ✕
                         </button>
                     </div>
@@ -473,17 +813,8 @@ export default function StudentLogbookPage() {
 
                     <form className="mt-4 space-y-3" onSubmit={handleSubmit}>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="form-control">
-                                <label className="label">
-                                    <span className="label-text">Blok</span>
-                                </label>
-                                {/* <input
-                                    className="input input-bordered bg-white"
-                                    value={form.blok}
-                                    onChange={(e) => setForm((f) => ({ ...f, blok: e.target.value }))}
-                                    placeholder="Contoh: Blok A"
-                                    required={!editing}
-                                /> */}
+                            <fieldset className="fieldset">
+                                <legend className="fieldset-legend">Blok</legend>
                                 <select value={form.blok} onChange={(e) => setForm((f) => ({ ...f, blok: e.target.value }))}
                                     className="select"
                                     required={!editing}
@@ -494,12 +825,10 @@ export default function StudentLogbookPage() {
                                     <option value="Foto & Video Grafis">Foto & Video Grafis</option>
                                     <option value="Desain Grafis & Percetakan">Desain Grafis & Percetakan</option>
                                 </select>
-                            </div>
+                            </fieldset>
 
-                            <div className="form-control">
-                                <label className="label">
-                                    <span className="label-text">Pembimbing</span>
-                                </label>
+                            <fieldset className="fieldset">
+                                <legend className="fieldset-legend">Pembimbing</legend>
                                 <select className="select" value={form.pembimbing}
                                     onChange={(e) => setForm((f) => ({ ...f, pembimbing: e.target.value }))}
                                     required={!editing}
@@ -510,12 +839,10 @@ export default function StudentLogbookPage() {
                                     <option value="Septiana Indra Permana S.Kom - M Abdu Alafgani S.Kom">Septiana Indra Permana S.Kom - M Abdu Alafgani S.Kom</option>
                                     <option value="Farhan Ainu Bikzy S.Sn - Adi Ardiyansyah S.Kom">Farhan Ainu Bikzy S.Sn - Adi Ardiyansyah S.Kom</option>
                                 </select>
-                            </div>
+                            </fieldset>
 
-                            <div className="form-control sm:col-span-2">
-                                <label className="label">
-                                    <span className="label-text">Tanggal</span>
-                                </label>
+                            <fieldset className="fieldset sm:col-span-2">
+                                <legend className="fieldset-legend">Tanggal</legend>
                                 <input
                                     type="date"
                                     className="input input-bordered bg-white"
@@ -524,12 +851,177 @@ export default function StudentLogbookPage() {
                                     required={!editing}
                                 />
                                 <p className="text-xs text-gray-500 mt-1">Akan dikirim sebagai format DD-MM-YYYY.</p>
-                            </div>
+                            </fieldset>
 
-                            <div className="form-control sm:col-span-2">
-                                <label className="label">
-                                    <span className="label-text">Aktivitas</span>
-                                </label>
+                            {!editing ? (
+                                <div className="sm:col-span-2">
+                                    <div className="card bg-white border border-gray-200">
+                                        <div className="card-body p-4">
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div>
+                                                    <p className="text-sm font-semibold text-gray-900">Absen (Lokasi & Selfie)</p>
+                                                    <p className="text-xs text-gray-600">Wajib berada dalam radius {ABSEN_CONFIG.RADIUS_M} m dari sekolah.</p>
+                                                </div>
+
+                                                <div className="badge badge-soft">Wajib</div>
+                                            </div>
+
+                                            <div className="alert alert-soft text-xs mt-3">
+                                                Ambil lokasi dan selfie terlebih dahulu. Tombol Simpan akan aktif jika keduanya valid.
+                                            </div>
+
+                                            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                {/* Lokasi */}
+                                                <div className="card bg-white border border-gray-200">
+                                                    <div className="card-body p-4">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <p className="text-sm font-semibold text-gray-900">Lokasi</p>
+                                                            {geo ? (
+                                                                typeof geo?.distanceM === "number" && geo.distanceM <= ABSEN_CONFIG.RADIUS_M ? (
+                                                                    <span className="badge badge-success">OK</span>
+                                                                ) : (
+                                                                    <span className="badge badge-error">Di luar</span>
+                                                                )
+                                                            ) : (
+                                                                <span className="badge">Belum</span>
+                                                            )}
+                                                        </div>
+
+                                                        <div className="mt-2 text-xs text-gray-600">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span>Jarak</span>
+                                                                <span className="font-semibold text-gray-900">{geo ? formatMeters(geo.distanceM) : "-"}</span>
+                                                            </div>
+                                                            <div className="mt-1 flex items-center justify-between gap-2">
+                                                                <span>Akurasi</span>
+                                                                <span className="text-gray-700">{geo?.accuracy ? `~${Math.round(geo.accuracy)} m` : "-"}</span>
+                                                            </div>
+                                                        </div>
+
+                                                        {geoLoading ? <progress className="progress progress-primary mt-3" /> : null}
+
+                                                        {geoError ? (
+                                                            <div className="alert alert-error mt-3 py-2">
+                                                                <span className="text-xs whitespace-pre-line">{geoError}</span>
+                                                            </div>
+                                                        ) : null}
+
+                                                        <div className="mt-3 flex flex-wrap gap-2">
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-xs btn-primary"
+                                                                onClick={requestLocation}
+                                                                disabled={geoLoading || saving}
+                                                            >
+                                                                {geoLoading ? "Mengambil..." : geo ? "Ambil Ulang Lokasi" : "Ambil Lokasi"}
+                                                            </button>
+                                                            {geo ? (
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-xs btn-secondary"
+                                                                    onClick={() => {
+                                                                        setGeo(null)
+                                                                        setGeoError("")
+                                                                    }}
+                                                                    disabled={geoLoading || saving}
+                                                                >
+                                                                    Reset
+                                                                </button>
+                                                            ) : null}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* Selfie */}
+                                                <div className="card bg-white border border-gray-200">
+                                                    <div className="card-body p-4">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <p className="text-sm font-semibold text-gray-900">Selfie</p>
+                                                            {selfiePreviewUrl ? <span className="badge badge-success">Siap</span> : <span className="badge">Belum</span>}
+                                                        </div>
+
+                                                        {cameraError ? (
+                                                            <div className="alert alert-error mt-3 py-2">
+                                                                <span className="text-xs whitespace-pre-line">{cameraError}</span>
+                                                            </div>
+                                                        ) : null}
+
+                                                        {selfiePreviewUrl ? (
+                                                            <div className="mt-3">
+                                                                <div className="rounded-lg border border-gray-200 overflow-hidden bg-gray-50">
+                                                                    <img
+                                                                        src={selfiePreviewUrl}
+                                                                        alt="Selfie absen"
+                                                                        className="w-full h-48 object-cover"
+                                                                    />
+                                                                </div>
+                                                                <div className="mt-3 flex flex-wrap gap-2">
+                                                                    <button type="button" className="btn btn-xs btn-primary" onClick={startCamera} disabled={saving}>
+                                                                        Ambil Ulang
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="btn btn-xs btn-error"
+                                                                        onClick={() => {
+                                                                            setSelfieBlob(null)
+                                                                            setSelfiePreviewUrl("")
+                                                                            setCameraError("")
+                                                                        }}
+                                                                        disabled={saving}
+                                                                    >
+                                                                        Hapus
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="mt-3">
+                                                                <div className="rounded-lg border border-gray-200 bg-gray-50 h-48 flex items-center justify-center">
+                                                                    <span className="text-xs text-gray-500">Preview selfie akan muncul di sini</span>
+                                                                </div>
+                                                                <div className="mt-3">
+                                                                    <button type="button" className="btn btn-xs btn-primary" onClick={startCamera} disabled={saving}>
+                                                                        Buka Kamera
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {cameraOpen ? (
+                                                <div className="mt-3 card bg-white border border-gray-200">
+                                                    <div className="card-body p-4">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <p className="text-sm font-semibold text-gray-900">Kamera</p>
+                                                            {videoReady ? (
+                                                                <span className="badge badge-outline">Aktif</span>
+                                                            ) : (
+                                                                <span className="badge badge-outline">Memuat...</span>
+                                                            )}
+                                                        </div>
+                                                        <div className="mt-3 rounded-lg border border-gray-200 overflow-hidden bg-black">
+                                                            <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-72 object-cover" />
+                                                        </div>
+                                                        <div className="mt-3 flex flex-wrap gap-2">
+                                                            <button type="button" className="btn btn-xs btn-primary" onClick={captureSelfie} disabled={!videoReady}>
+                                                                Ambil Foto
+                                                            </button>
+                                                            <button type="button" className="btn btn-xs btn-secondary" onClick={stopCamera}>
+                                                                Tutup Kamera
+                                                            </button>
+                                                        </div>
+                                                        {!videoReady ? <progress className="progress progress-primary mt-3" /> : null}
+                                                    </div>
+                                                </div>
+                                            ) : null}
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : null}
+
+                            <fieldset className="fieldset">
+                                <legend>Aktivitas</legend>
                                 <textarea
                                     className="textarea textarea-bordered bg-white min-h-24"
                                     value={form.aktivitas}
@@ -537,12 +1029,10 @@ export default function StudentLogbookPage() {
                                     placeholder="Minimal 10 karakter"
                                     required={!editing}
                                 />
-                            </div>
+                            </fieldset>
 
-                            <div className="form-control">
-                                <label className="label">
-                                    <span className="label-text">Hasil</span>
-                                </label>
+                            <fieldset className="fieldset">
+                                <legend>Hasil</legend>
                                 <input
                                     type="number"
                                     min={0}
@@ -552,36 +1042,39 @@ export default function StudentLogbookPage() {
                                     placeholder="0"
                                     required={!editing}
                                 />
-                            </div>
+                            </fieldset>
 
-                            <div className="form-control sm:col-span-2">
-                                <label className="label">
-                                    <span className="label-text">Kendala (opsional)</span>
-                                </label>
+                            <fieldset className="fieldset">
+                                <legend>Kendala (opsional)</legend>
                                 <textarea
                                     className="textarea textarea-bordered bg-white"
                                     value={form.kendala}
                                     onChange={(e) => setForm((f) => ({ ...f, kendala: e.target.value }))}
                                 />
-                            </div>
+                            </fieldset>
 
-                            <div className="form-control sm:col-span-2">
-                                <label className="label">
-                                    <span className="label-text">Tindak Lanjut (opsional)</span>
-                                </label>
+                            <fieldset className="fieldset">
+                                <legend>Tindak Lanjut (opsional)</legend>
                                 <textarea
                                     className="textarea textarea-bordered bg-white"
                                     value={form.tindakLanjut}
                                     onChange={(e) => setForm((f) => ({ ...f, tindakLanjut: e.target.value }))}
                                 />
-                            </div>
+                            </fieldset>
                         </div>
 
                         <div className="modal-action">
-                            <button type="button" className="btn" onClick={() => setFormOpen(false)} disabled={saving}>
+                            <button type="button" className="btn" onClick={closeForm} disabled={saving}>
                                 Batal
                             </button>
-                            <button type="submit" className="btn btn-primary" disabled={saving}>
+                            <button
+                                type="submit"
+                                className="btn btn-primary"
+                                disabled={
+                                    saving ||
+                                    (!editing && (geoLoading || !geo || !selfieBlob || (typeof geo?.distanceM === "number" && geo.distanceM > ABSEN_CONFIG.RADIUS_M)))
+                                }
+                            >
                                 {saving ? "Menyimpan..." : "Simpan"}
                             </button>
                         </div>
